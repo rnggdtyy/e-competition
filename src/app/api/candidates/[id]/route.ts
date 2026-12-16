@@ -1,0 +1,60 @@
+import { NextResponse } from "next/server";
+import { createServerSupabase } from "@/lib/supabase/server";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+
+export async function PATCH(
+  req: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const supabase = await createServerSupabase();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    const { status } = await req.json();
+    if (!["accepted", "rejected"].includes(status)) {
+      return NextResponse.json({ error: "Status tidak dikenali." }, { status: 400 });
+    }
+
+    const adminDb = createAdminSupabase();
+    const { data: cand } = await adminDb
+      .from("team_candidates")
+      .select("*, team:teams(*), applicant:profiles(full_name)")
+      .eq("id", id)
+      .single();
+
+    if (!cand) {
+      return NextResponse.json({ error: "Permintaan kandidat tidak ditemukan." }, { status: 404 });
+    }
+
+    if (cand.team?.leader_id && cand.team.leader_id !== user.id) {
+      return NextResponse.json(
+        { error: "Hanya ketua tim yang dapat memproses permintaan ini." },
+        { status: 403 }
+      );
+    }
+
+    await adminDb.from("team_candidates").update({ status }).eq("id", id);
+
+    if (status === "accepted" && cand.team) {
+      const applicantName = cand.applicant?.full_name || "Mahasiswa";
+      const memberLabel = `${applicantName} (${cand.role_applied})`;
+      const currentMembers: string[] = Array.isArray(cand.team.members) ? cand.team.members : [];
+      if (!currentMembers.includes(memberLabel)) {
+        await adminDb
+          .from("teams")
+          .update({ members: [...currentMembers, memberLabel] })
+          .eq("id", cand.team_id);
+      }
+    }
+
+    return NextResponse.json({ ok: true, status });
+  } catch (err) {
+    console.error("PATCH /api/candidates/[id] error:", err);
+    return NextResponse.json({ error: "Gagal memproses permintaan kandidat." }, { status: 500 });
+  }
+}
