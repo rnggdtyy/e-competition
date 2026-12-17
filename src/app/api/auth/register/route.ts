@@ -13,7 +13,12 @@ export async function POST(req: Request) {
     const prodi = String(body.prodi || "Sistem Informasi").trim();
     const fakultas = String(body.fakultas || "Fakultas Sains dan Teknologi (FST)").trim();
     const semester = Number(body.semester) || 5;
-    const hmpsCode = String(body.hmps_code || "HIMSI").trim().toUpperCase();
+    const emailPrefix = email.split("@")[0]?.split(".")[0] || "HMPS";
+    const hmpsCode = String(
+      body.hmps_code || (mode === "admin" ? emailPrefix : "")
+    )
+      .trim()
+      .toUpperCase();
 
     if (!email || !password || !fullName) {
       return NextResponse.json(

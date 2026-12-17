@@ -225,7 +225,10 @@ declare
 begin
   user_role := coalesce(new.raw_user_meta_data->>'role', case when new.email like '%@mhs.uinjkt.ac.id' then 'mahasiswa' else 'admin' end);
   user_name := coalesce(nullif(new.raw_user_meta_data->>'full_name', ''), split_part(new.email, '@', 1));
-  user_hmps := coalesce(nullif(new.raw_user_meta_data->>'hmps_code', ''), 'HIMSI');
+  user_hmps := coalesce(
+    nullif(new.raw_user_meta_data->>'hmps_code', ''),
+    case when user_role = 'admin' then upper(split_part(split_part(new.email, '@', 1), '.', 1)) else '' end
+  );
 
   insert into public.profiles (
     id, role, email, full_name, nim, prodi, fakultas, semester,
@@ -236,7 +239,7 @@ begin
     new.email,
     user_name,
     coalesce(new.raw_user_meta_data->>'nim', ''),
-    coalesce(nullif(new.raw_user_meta_data->>'prodi', ''), 'Sistem Informasi'),
+    coalesce(nullif(new.raw_user_meta_data->>'prodi', ''), case when user_role = 'admin' then '' else 'Sistem Informasi' end),
     coalesce(nullif(new.raw_user_meta_data->>'fakultas', ''), 'Fakultas Sains dan Teknologi (FST)'),
     coalesce((new.raw_user_meta_data->>'semester')::int, 5),
     'Aktif (Semester ' || coalesce(new.raw_user_meta_data->>'semester', '5') || ')',

@@ -138,7 +138,9 @@ export default function AdminApp({
   const isFetchingRef = useRef(false);
   const lastMutationAtRef = useRef(0);
 
-  const hmpsCode = profile.hmps_code || "HIMSI";
+  const hmpsCode =
+    profile.hmps_code ||
+    (profile.email ? profile.email.split("@")[0].split(".")[0].toUpperCase() : "HMPS");
 
   const fetchAll = useCallback(async () => {
     if (isFetchingRef.current) return;
@@ -330,9 +332,11 @@ export default function AdminApp({
     setRemovedCustomCats((p) => (p.includes(cat) ? p : [...p, cat]));
   }
 
-  // Own competitions for this HMPS
-  const ownCompetitions = competitions.filter(
-    (c) => c.uploaded_by === hmpsCode
+  // Own competitions for this HMPS (isolated per akun / himpunan)
+  const ownCompetitions = competitions.filter((c) =>
+    c.uploaded_by_user_id
+      ? c.uploaded_by_user_id === profile.id
+      : c.uploaded_by === hmpsCode
   );
   const tayangCount = ownCompetitions.filter((c) => c.status === "tayang").length;
   const draftCount = ownCompetitions.filter((c) => c.status === "draft").length;
