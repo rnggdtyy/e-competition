@@ -107,6 +107,7 @@ export default function AdminApp({
   const [fScale, setFScale] = useState<CompetitionScale>("Nasional");
   const [fDesc, setFDesc] = useState("");
   const [fCats, setFCats] = useState<string[]>(["Teknologi & Coding"]);
+  const [newCatInput, setNewCatInput] = useState("");
   const [fFee, setFFee] = useState("0");
   const [fDeadline, setFDeadline] = useState("2027-01-15");
   const [fQuota, setFQuota] = useState("1 - 3 orang");
@@ -268,6 +269,28 @@ export default function AdminApp({
       if (channel) supabase.removeChannel(channel);
     };
   }, [fetchAll]);
+
+  const availableCategories = Array.from(
+    new Set([
+      ...ESEMESTA_CATEGORIES,
+      ...competitions.flatMap((c) => c.categories || []),
+      ...fCats,
+    ])
+  );
+
+  function handleAddCustomCategory() {
+    const clean = newCatInput.trim();
+    if (!clean) return;
+    const existing = availableCategories.find(
+      (c) => c.toLowerCase() === clean.toLowerCase()
+    );
+    const val = existing || clean;
+    if (!fCats.includes(val)) {
+      setFCats((p) => [...p, val]);
+    }
+    setFormErrors((e) => ({ ...e, cats: "" }));
+    setNewCatInput("");
+  }
 
   // Own competitions for this HMPS
   const ownCompetitions = competitions.filter(
@@ -1333,7 +1356,7 @@ export default function AdminApp({
                     <span className="text-red-600">*</span>
                   </label>
                   <div className="grid grid-cols-2 gap-2">
-                    {ESEMESTA_CATEGORIES.map((c) => {
+                    {availableCategories.map((c) => {
                       const checked = fCats.includes(c);
                       return (
                         <label
@@ -1360,6 +1383,28 @@ export default function AdminApp({
                         </label>
                       );
                     })}
+                  </div>
+                  <div className="mt-2.5 flex gap-2">
+                    <input
+                      type="text"
+                      value={newCatInput}
+                      onChange={(e) => setNewCatInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleAddCustomCategory();
+                        }
+                      }}
+                      placeholder="Tambah kategori baru (mis. Fotografi, UI/UX)..."
+                      className="h-9 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs outline-none focus:border-brand focus:ring-2 focus:ring-brand-soft"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddCustomCategory}
+                      className="h-9 shrink-0 rounded-xl border border-brand bg-brand-soft px-3.5 text-xs font-semibold text-brand-text hover:bg-brand hover:text-white"
+                    >
+                      + Tambah
+                    </button>
                   </div>
                   {formErrors.cats && (
                     <small className="mt-1 block text-xs font-medium text-red-600">
@@ -2245,7 +2290,7 @@ export default function AdminApp({
         </div>
         <div className="mb-2 text-xs font-bold">Kategori</div>
         <div className="mb-3 grid grid-cols-2 gap-2">
-          {ESEMESTA_CATEGORIES.map((c) => (
+          {availableCategories.map((c) => (
             <label
               key={c}
               className="flex cursor-pointer items-center gap-2 text-[13px] text-slate-700"

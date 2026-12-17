@@ -1037,14 +1037,14 @@ export default function MahasiswaApp({
                               </div>
                             </div>
                             {isMine ? (
-                              <div className="flex items-center gap-1.5">
-                                <span className="rounded-full bg-green-50 px-2.5 py-0.5 text-[11px] font-semibold text-green-700">
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <span className="whitespace-nowrap rounded-full bg-green-50 px-2.5 py-0.5 text-[11px] font-semibold text-green-700">
                                   Tim Kamu
                                 </span>
                                 <button
                                   type="button"
                                   onClick={() => setDeleteTeamTarget(t)}
-                                  className="h-7 rounded-full border border-red-200 bg-white px-2.5 text-[11px] font-semibold text-red-600 hover:border-red-400 hover:bg-red-50"
+                                  className="h-7 whitespace-nowrap rounded-full border border-red-200 bg-white px-2.5 text-[11px] font-semibold text-red-600 hover:border-red-400 hover:bg-red-50"
                                 >
                                   Hapus Tim
                                 </button>
@@ -1840,7 +1840,14 @@ export default function MahasiswaApp({
 
         <div className="mb-2 text-xs font-bold text-slate-800">Kategori</div>
         <div className="mb-3 grid grid-cols-2 gap-2">
-          {ESEMESTA_CATEGORIES.map((c) => (
+          {Array.from(
+            new Set([
+              ...ESEMESTA_CATEGORIES,
+              ...competitions
+                .filter((comp) => comp.status === "tayang")
+                .flatMap((comp) => comp.categories || []),
+            ])
+          ).map((c) => (
             <label
               key={c}
               className="flex cursor-pointer items-center gap-2 text-[13px] text-slate-700"
