@@ -108,6 +108,7 @@ export default function AdminApp({
   const [fDesc, setFDesc] = useState("");
   const [fCats, setFCats] = useState<string[]>(["Teknologi & Coding"]);
   const [newCatInput, setNewCatInput] = useState("");
+  const [removedCustomCats, setRemovedCustomCats] = useState<string[]>([]);
   const [fFee, setFFee] = useState("0");
   const [fDeadline, setFDeadline] = useState("2027-01-15");
   const [fQuota, setFQuota] = useState("1 - 3 orang");
@@ -270,26 +271,35 @@ export default function AdminApp({
     };
   }, [fetchAll]);
 
-  const availableCategories = Array.from(
+  const baseCategories = Array.from(
     new Set([
       ...ESEMESTA_CATEGORIES,
       ...competitions.flatMap((c) => c.categories || []),
       ...fCats,
     ])
   );
+  const availableCategories = baseCategories.filter(
+    (c) => !removedCustomCats.includes(c)
+  );
 
   function handleAddCustomCategory() {
     const clean = newCatInput.trim();
     if (!clean) return;
-    const existing = availableCategories.find(
+    const existing = baseCategories.find(
       (c) => c.toLowerCase() === clean.toLowerCase()
     );
     const val = existing || clean;
+    setRemovedCustomCats((p) => p.filter((x) => x !== val));
     if (!fCats.includes(val)) {
       setFCats((p) => [...p, val]);
     }
     setFormErrors((e) => ({ ...e, cats: "" }));
     setNewCatInput("");
+  }
+
+  function handleRemoveCustomCategory(cat: string) {
+    setFCats((p) => p.filter((x) => x !== cat));
+    setRemovedCustomCats((p) => (p.includes(cat) ? p : [...p, cat]));
   }
 
   // Own competitions for this HMPS
@@ -1358,29 +1368,45 @@ export default function AdminApp({
                   <div className="grid grid-cols-2 gap-2">
                     {availableCategories.map((c) => {
                       const checked = fCats.includes(c);
+                      const isCustom = !ESEMESTA_CATEGORIES.includes(
+                        c as (typeof ESEMESTA_CATEGORIES)[number]
+                      );
                       return (
-                        <label
+                        <div
                           key={c}
-                          className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
+                          className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
                             checked
                               ? "border-brand bg-brand-soft font-semibold text-brand-text"
                               : "border-slate-200 bg-white text-slate-700"
                           }`}
                         >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
-                              setFCats((p) =>
-                                p.includes(c)
-                                  ? p.filter((x) => x !== c)
-                                  : [...p, c]
-                              )
-                            }
-                            className="accent-brand"
-                          />
-                          <span>{c}</span>
-                        </label>
+                          <label className="flex flex-1 cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setFCats((p) =>
+                                  p.includes(c)
+                                    ? p.filter((x) => x !== c)
+                                    : [...p, c]
+                                )
+                              }
+                              className="accent-brand"
+                            />
+                            <span>{c}</span>
+                          </label>
+                          {isCustom && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveCustomCategory(c)}
+                              title={`Hapus kategori ${c}`}
+                              aria-label={`Hapus kategori ${c}`}
+                              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-red-500 hover:bg-red-100 hover:text-red-700"
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
