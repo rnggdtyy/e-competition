@@ -2012,13 +2012,13 @@ export default function AdminApp({
                 <span className="text-slate-500">Forum Tim Aktif</span>
                 <strong>{katDetailComp.teams?.length || 0} Tim</strong>
               </div>
-              <div className="flex justify-between py-2">
-                <span className="text-slate-500">Link Pendaftaran</span>
+              <div className="flex items-start justify-between gap-4 py-2">
+                <span className="shrink-0 text-slate-500">Link Pendaftaran</span>
                 <a
                   href={katDetailComp.link}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="font-medium text-brand hover:underline"
+                  className="min-w-0 break-all text-right font-medium text-brand hover:underline"
                 >
                   {katDetailComp.link} ↗
                 </a>

@@ -1165,24 +1165,24 @@ export default function MahasiswaApp({
                       <Eye className="h-4 w-4 text-brand" /> {selectedComp.views}
                     </strong>
                   </div>
-                  <div className="flex items-center justify-between py-2.5">
-                    <span className="text-slate-500">Link Pendaftaran</span>
+                  <div className="flex items-start justify-between gap-4 py-2.5">
+                    <span className="shrink-0 text-slate-500">Link Pendaftaran</span>
                     <a
                       href={selectedComp.link}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="font-medium text-brand hover:underline"
+                      className="min-w-0 break-all text-right font-medium text-brand hover:underline"
                     >
                       {selectedComp.link} ↗
                     </a>
                   </div>
-                  <div className="flex items-center justify-between py-2.5">
-                    <span className="text-slate-500">Kontak PIC</span>
+                  <div className="flex items-start justify-between gap-4 py-2.5">
+                    <span className="shrink-0 text-slate-500">Kontak PIC</span>
                     <a
                       href={selectedComp.pic}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="font-medium text-brand hover:underline"
+                      className="min-w-0 break-all text-right font-medium text-brand hover:underline"
                     >
                       {selectedComp.pic} ↗
                     </a>
