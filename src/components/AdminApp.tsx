@@ -1368,9 +1368,6 @@ export default function AdminApp({
                   <div className="grid grid-cols-2 gap-2">
                     {availableCategories.map((c) => {
                       const checked = fCats.includes(c);
-                      const isCustom = !ESEMESTA_CATEGORIES.includes(
-                        c as (typeof ESEMESTA_CATEGORIES)[number]
-                      );
                       return (
                         <div
                           key={c}
@@ -1395,17 +1392,15 @@ export default function AdminApp({
                             />
                             <span>{c}</span>
                           </label>
-                          {isCustom && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveCustomCategory(c)}
-                              title={`Hapus kategori ${c}`}
-                              aria-label={`Hapus kategori ${c}`}
-                              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-red-500 hover:bg-red-100 hover:text-red-700"
-                            >
-                              ×
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveCustomCategory(c)}
+                            title={`Hapus kategori ${c}`}
+                            aria-label={`Hapus kategori ${c}`}
+                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-red-500 hover:bg-red-100 hover:text-red-700"
+                          >
+                            ×
+                          </button>
                         </div>
                       );
                     })}
