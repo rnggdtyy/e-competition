@@ -71,6 +71,7 @@ export default function MahasiswaApp({
 
   const knownCandIdsRef = useRef<Set<string>>(new Set());
   const knownAppStatusRef = useRef<Map<string, string>>(new Map());
+  const knownFullTeamIdsRef = useRef<Set<string>>(new Set());
   const knownCommentIdsRef = useRef<Set<string>>(new Set());
   const knownCommentReplyRef = useRef<Map<string, string>>(new Map());
   const commentInitRef = useRef(false);
@@ -197,11 +198,27 @@ export default function MahasiswaApp({
 
           for (const app of nextApps) {
             const prevStatus = knownAppStatusRef.current.get(app.id);
+            const tFull = Boolean(
+              app.team &&
+                Array.isArray(app.team.members) &&
+                app.team.members.length >= (app.team.max_members || 3)
+            );
             if (prevStatus === "pending" && app.status !== "pending") {
               showToast(
                 app.status === "accepted"
-                  ? `Selamat! Lamaranmu ke tim ${app.team?.name || ""} diterima!`
+                  ? tFull
+                    ? `Selamat! Kamu diterima & tim ${app.team?.name || ""} sudah penuh! Silakan chat via Outlook.`
+                    : `Selamat! Lamaranmu ke tim ${app.team?.name || ""} diterima!`
                   : `Lamaranmu ke tim ${app.team?.name || ""} belum diterima.`
+              );
+            } else if (
+              app.status === "accepted" &&
+              tFull &&
+              app.team?.id &&
+              !knownFullTeamIdsRef.current.has(app.team.id)
+            ) {
+              showToast(
+                `Tim ${app.team.name} sudah penuh & terbentuk! Cek Notification untuk chat via Outlook.`
               );
             }
           }
@@ -209,6 +226,18 @@ export default function MahasiswaApp({
 
         knownCandIdsRef.current = new Set(nextCands.map((c) => c.id));
         knownAppStatusRef.current = new Map(nextApps.map((a) => [a.id, a.status]));
+        const fullIds = new Set<string>();
+        for (const app of nextApps) {
+          if (
+            app.status === "accepted" &&
+            app.team?.id &&
+            Array.isArray(app.team.members) &&
+            app.team.members.length >= (app.team.max_members || 3)
+          ) {
+            fullIds.add(app.team.id);
+          }
+        }
+        knownFullTeamIdsRef.current = fullIds;
         notifInitializedRef.current = true;
 
         setCandidates(nextCands);
@@ -471,6 +500,14 @@ export default function MahasiswaApp({
     }
   }
 
+  function getOutlookComposeUrl(emails: string[], teamName: string, compTitle: string) {
+    const to = emails.filter(Boolean).join(",");
+    const subject = `Koordinasi Tim ${teamName} — ${compTitle}`;
+    return `https://outlook.office.com/mail/deeplink/compose?to=${encodeURIComponent(
+      to
+    )}&subject=${encodeURIComponent(subject)}`;
+  }
+
   async function handleCandidateDecision(cand: TeamCandidate, status: "accepted" | "rejected") {
     lastMutationAtRef.current = Date.now();
     // Optimistic UI: langsung tutup modal & update daftar kandidat agar terasa instan
@@ -480,9 +517,14 @@ export default function MahasiswaApp({
     setCandidates((prev) =>
       prev.map((item) => (item.id === cand.id ? { ...item, status } : item))
     );
+    const willBeFull =
+      status === "accepted" &&
+      (cand.team?.members?.length || 1) + 1 >= (cand.team?.max_members || 3);
     showToast(
       status === "accepted"
-        ? `${cand.applicant?.full_name || "Pelamar"} Berhasil Bergabung!`
+        ? willBeFull
+          ? `Tim "${cand.team?.name || ""}" sudah penuh & terbentuk! Silakan koordinasi via Email Outlook.`
+          : `${cand.applicant?.full_name || "Pelamar"} Berhasil Bergabung!`
         : `Permintaan ${cand.applicant?.full_name || "Pelamar"} ditolak.`
     );
 
@@ -494,8 +536,9 @@ export default function MahasiswaApp({
     if (res.ok) {
       fetchAll();
     } else {
+      const d = await res.json().catch(() => ({}));
       fetchAll();
-      showToast("Gagal memproses keputusan kandidat.");
+      showToast(d.error || "Gagal memproses keputusan kandidat.");
     }
   }
 
@@ -1051,6 +1094,20 @@ export default function MahasiswaApp({
                   <div className="space-y-3">
                     {selectedComp.teams.map((t) => {
                       const isMine = t.leader_id === profile.id;
+                      const isFull = t.members.length >= t.max_members;
+                      const myAcceptedApp = myApplications.find(
+                        (a) => a.team_id === t.id && a.status === "accepted"
+                      );
+                      const isAcceptedMember = Boolean(myAcceptedApp);
+                      const outlookEmails = isMine
+                        ? candidates
+                            .filter((c) => c.team_id === t.id && c.status === "accepted")
+                            .map((c) => c.applicant?.email || "")
+                            .filter(Boolean)
+                        : myAcceptedApp?.team?.leader?.email
+                        ? [myAcceptedApp.team.leader.email]
+                        : [];
+
                       return (
                         <div
                           key={t.id}
@@ -1069,7 +1126,7 @@ export default function MahasiswaApp({
                             {isMine ? (
                               <div className="flex shrink-0 items-center gap-1.5">
                                 <span className="whitespace-nowrap rounded-full bg-green-50 px-2.5 py-0.5 text-[11px] font-semibold text-green-700">
-                                  Tim Kamu
+                                  {isFull ? "Tim Terbentuk" : "Tim Kamu"}
                                 </span>
                                 <button
                                   type="button"
@@ -1079,6 +1136,14 @@ export default function MahasiswaApp({
                                   Hapus Tim
                                 </button>
                               </div>
+                            ) : isFull ? (
+                              <span className="whitespace-nowrap rounded-full bg-green-50 px-2.5 py-1 text-[11px] font-semibold text-green-700">
+                                {isAcceptedMember ? "Tim Terbentuk" : "Kuota Penuh"}
+                              </span>
+                            ) : isAcceptedMember ? (
+                              <span className="whitespace-nowrap rounded-full bg-green-50 px-2.5 py-1 text-[11px] font-semibold text-green-700">
+                                Sudah Bergabung
+                              </span>
                             ) : (
                               <button
                                 type="button"
@@ -1087,7 +1152,7 @@ export default function MahasiswaApp({
                                   setJoinRole(t.roles_needed[0] || "Anggota");
                                   setJoinNote("");
                                 }}
-                                className="h-8 rounded-full bg-brand px-3.5 text-xs font-semibold text-white hover:bg-brand-hover"
+                                className="h-8 whitespace-nowrap rounded-full bg-brand px-3.5 text-xs font-semibold text-white hover:bg-brand-hover"
                               >
                                 Ajukan Tim
                               </button>
@@ -1103,11 +1168,27 @@ export default function MahasiswaApp({
                               </span>
                             ))}
                           </div>
-                          <div className="text-xs text-slate-500">
-                            Peran dibutuhkan:{" "}
-                            <b className="text-slate-700">
-                              {t.roles_needed.join(", ")}
-                            </b>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                            <div>
+                              Peran dibutuhkan:{" "}
+                              <b className="text-slate-700">
+                                {t.roles_needed.join(", ")}
+                              </b>
+                            </div>
+                            {(isMine || isAcceptedMember) && outlookEmails.length > 0 && (
+                              <a
+                                href={getOutlookComposeUrl(
+                                  outlookEmails,
+                                  t.name,
+                                  selectedComp.title
+                                )}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-full border border-brand bg-brand-soft px-3 text-[11px] font-semibold text-brand-text hover:bg-brand hover:text-white"
+                              >
+                                Chat via Outlook ↗
+                              </a>
+                            )}
                           </div>
                         </div>
                       );
@@ -1388,50 +1469,80 @@ export default function MahasiswaApp({
                   Status Pengajuan Gabung Tim Saya
                 </h3>
                 <div className="space-y-2.5">
-                  {myApplications.map((app) => (
-                    <div
-                      key={app.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-slate-200 bg-white px-5 py-3.5 shadow-card"
-                    >
-                      <div>
-                        <div className="text-[13.5px] font-bold text-slate-900">
-                          {app.team?.name || "Tim"} —{" "}
-                          <span className="font-semibold text-brand-text">
-                            {app.competition?.title || "Lomba"}
-                          </span>
+                  {myApplications.map((app) => {
+                    const leaderEmail = app.team?.leader?.email || "";
+                    const isTeamFull = Boolean(
+                      app.team &&
+                        Array.isArray(app.team.members) &&
+                        app.team.members.length >= (app.team.max_members || 3)
+                    );
+                    return (
+                      <div
+                        key={app.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-slate-200 bg-white px-5 py-3.5 shadow-card"
+                      >
+                        <div>
+                          <div className="text-[13.5px] font-bold text-slate-900">
+                            {app.team?.name || "Tim"} —{" "}
+                            <span className="font-semibold text-brand-text">
+                              {app.competition?.title || "Lomba"}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            Peran dilamar: <b>{app.role_applied}</b>
+                            {app.status === "accepted" && leaderEmail && (
+                              <>
+                                {" "}
+                                • Email Ketua: <b>{leaderEmail}</b>
+                              </>
+                            )}
+                          </p>
                         </div>
-                        <p className="mt-0.5 text-xs text-slate-500">
-                          Peran dilamar: <b>{app.role_applied}</b>
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                            app.status === "accepted"
-                              ? "bg-green-50 text-green-700"
-                              : app.status === "rejected"
-                              ? "bg-rose-50 text-rose-700"
-                              : "bg-amber-50 text-amber-800"
-                          }`}
-                        >
-                          {app.status === "accepted"
-                            ? "Diterima"
-                            : app.status === "rejected"
-                            ? "Ditolak"
-                            : "Menunggu Konfirmasi"}
-                        </span>
-                        {app.status === "pending" && (
-                          <button
-                            type="button"
-                            onClick={() => handleCancelApplication(app)}
-                            className="h-7 rounded-full border border-red-200 bg-white px-2.5 text-[11px] font-semibold text-red-600 hover:border-red-400 hover:bg-red-50"
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                              app.status === "accepted"
+                                ? "bg-green-50 text-green-700"
+                                : app.status === "rejected"
+                                ? "bg-rose-50 text-rose-700"
+                                : "bg-amber-50 text-amber-800"
+                            }`}
                           >
-                            Batalkan
-                          </button>
-                        )}
+                            {app.status === "accepted"
+                              ? isTeamFull
+                                ? "Diterima • Tim Penuh"
+                                : "Diterima"
+                              : app.status === "rejected"
+                              ? "Ditolak"
+                              : "Menunggu Konfirmasi"}
+                          </span>
+                          {app.status === "accepted" && leaderEmail && (
+                            <a
+                              href={getOutlookComposeUrl(
+                                [leaderEmail],
+                                app.team?.name || "Tim",
+                                app.competition?.title || "Lomba"
+                              )}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex h-7 items-center rounded-full border border-brand bg-brand-soft px-3 text-[11px] font-semibold text-brand-text hover:bg-brand hover:text-white"
+                            >
+                              Chat via Outlook ↗
+                            </a>
+                          )}
+                          {app.status === "pending" && (
+                            <button
+                              type="button"
+                              onClick={() => handleCancelApplication(app)}
+                              className="h-7 rounded-full border border-red-200 bg-white px-2.5 text-[11px] font-semibold text-red-600 hover:border-red-400 hover:bg-red-50"
+                            >
+                              Batalkan
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

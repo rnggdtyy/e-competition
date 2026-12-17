@@ -60,6 +60,7 @@ export interface Team {
   max_members: number;
   members: string[];
   created_at: string;
+  leader?: { email?: string };
 }
 
 export interface Competition {

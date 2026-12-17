@@ -38,21 +38,36 @@ export async function PATCH(
       );
     }
 
-    await adminDb.from("team_candidates").update({ status }).eq("id", id);
-
     if (status === "accepted" && cand.team) {
+      const currentMembers: string[] = Array.isArray(cand.team.members) ? cand.team.members : [];
+      if (currentMembers.length >= (cand.team.max_members || 3)) {
+        return NextResponse.json(
+          { error: "Kuota tim sudah penuh!" },
+          { status: 400 }
+        );
+      }
+      await adminDb.from("team_candidates").update({ status }).eq("id", id);
+
       const applicantName = cand.applicant?.full_name || "Mahasiswa";
       const memberLabel = `${applicantName} (${cand.role_applied})`;
-      const currentMembers: string[] = Array.isArray(cand.team.members) ? cand.team.members : [];
+      const nextMembers = currentMembers.includes(memberLabel)
+        ? currentMembers
+        : [...currentMembers, memberLabel];
       if (!currentMembers.includes(memberLabel)) {
         await adminDb
           .from("teams")
-          .update({ members: [...currentMembers, memberLabel] })
+          .update({ members: nextMembers })
           .eq("id", cand.team_id);
       }
+      return NextResponse.json({
+        ok: true,
+        status,
+        isFull: nextMembers.length >= (cand.team.max_members || 3),
+      });
     }
 
-    return NextResponse.json({ ok: true, status });
+    await adminDb.from("team_candidates").update({ status }).eq("id", id);
+    return NextResponse.json({ ok: true, status, isFull: false });
   } catch (err) {
     console.error("PATCH /api/candidates/[id] error:", err);
     return NextResponse.json({ error: "Gagal memproses permintaan kandidat." }, { status: 500 });

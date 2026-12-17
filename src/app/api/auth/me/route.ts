@@ -61,7 +61,7 @@ export async function GET() {
     // Ambil juga status lamaran milik user sendiri (agar Partner dapat notif real-time saat diterima/ditolak)
     const { data: myAppRows } = await adminDb
       .from("team_candidates")
-      .select("*, team:teams(id, name, leader_name), competition:competitions(id, title)")
+      .select("*, team:teams(id, name, leader_name, max_members, members, leader:profiles(email)), competition:competitions(id, title)")
       .eq("applicant_id", user.id)
       .order("created_at", { ascending: false });
 
