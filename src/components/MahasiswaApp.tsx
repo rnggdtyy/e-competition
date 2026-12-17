@@ -71,6 +71,9 @@ export default function MahasiswaApp({
 
   const knownCandIdsRef = useRef<Set<string>>(new Set());
   const knownAppStatusRef = useRef<Map<string, string>>(new Map());
+  const knownCommentIdsRef = useRef<Set<string>>(new Set());
+  const knownCommentReplyRef = useRef<Map<string, string>>(new Map());
+  const commentInitRef = useRef(false);
   const notifInitializedRef = useRef(false);
 
   // Filters & search
@@ -143,7 +146,34 @@ export default function MahasiswaApp({
       ]);
       if (compRes.ok) {
         const cd = await compRes.json();
-        setCompetitions(cd.competitions || []);
+        const nextComps: Competition[] = cd.competitions || [];
+        if (commentInitRef.current) {
+          for (const comp of nextComps) {
+            for (const cm of comp.comments || []) {
+              const isNew = !knownCommentIdsRef.current.has(cm.id);
+              const prevReply = knownCommentReplyRef.current.get(cm.id) || "";
+              const hasNewReply = !prevReply && Boolean(cm.reply);
+
+              if (isNew && cm.user_id !== profile.id) {
+                showToast(`Komentar baru dari ${cm.author_name} di ${comp.title}!`);
+              } else if (hasNewReply && cm.user_id === profile.id) {
+                showToast(`Komentar kamu di ${comp.title} mendapat balasan!`);
+              }
+            }
+          }
+        }
+        const nextCommentIds = new Set<string>();
+        const nextCommentReplies = new Map<string, string>();
+        for (const comp of nextComps) {
+          for (const cm of comp.comments || []) {
+            nextCommentIds.add(cm.id);
+            nextCommentReplies.set(cm.id, cm.reply || "");
+          }
+        }
+        knownCommentIdsRef.current = nextCommentIds;
+        knownCommentReplyRef.current = nextCommentReplies;
+        commentInitRef.current = true;
+        setCompetitions(nextComps);
       }
       if (meRes.ok) {
         const md = await meRes.json();
@@ -188,7 +218,7 @@ export default function MahasiswaApp({
       isFetchingRef.current = false;
       setLoadingData(false);
     }
-  }, [onProfileChange, showToast]);
+  }, [onProfileChange, profile.id, showToast]);
 
   useEffect(() => {
     fetchAll();

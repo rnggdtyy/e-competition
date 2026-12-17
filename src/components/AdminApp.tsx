@@ -64,6 +64,8 @@ export default function AdminApp({
   const [loading, setLoading] = useState(true);
 
   const knownReportIdsRef = useRef<Set<string>>(new Set());
+  const knownCommentIdsRef = useRef<Set<string>>(new Set());
+  const commentInitRef = useRef(false);
   const notifInitializedRef = useRef(false);
 
   // Dashboard tabs & filters
@@ -148,7 +150,26 @@ export default function AdminApp({
       ]);
       if (compRes.ok) {
         const cd = await compRes.json();
-        setCompetitions(cd.competitions || []);
+        const nextComps: Competition[] = cd.competitions || [];
+        if (commentInitRef.current) {
+          for (const comp of nextComps) {
+            if (comp.uploaded_by !== hmpsCode) continue;
+            for (const cm of comp.comments || []) {
+              if (!knownCommentIdsRef.current.has(cm.id) && cm.user_id !== profile.id) {
+                showToast(`Komentar baru dari ${cm.author_name} di ${comp.title}!`);
+              }
+            }
+          }
+        }
+        const nextCommentIds = new Set<string>();
+        for (const comp of nextComps) {
+          for (const cm of comp.comments || []) {
+            nextCommentIds.add(cm.id);
+          }
+        }
+        knownCommentIdsRef.current = nextCommentIds;
+        commentInitRef.current = true;
+        setCompetitions(nextComps);
       }
       if (repRes.ok) {
         const rd = await repRes.json();
@@ -169,7 +190,7 @@ export default function AdminApp({
       isFetchingRef.current = false;
       setLoading(false);
     }
-  }, [showToast]);
+  }, [hmpsCode, profile.id, showToast]);
 
   useEffect(() => {
     fetchAll();
@@ -235,6 +256,13 @@ export default function AdminApp({
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "competition_reports" },
+          () => {
+            fetchAll();
+          }
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "competition_comments" },
           () => {
             fetchAll();
           }
