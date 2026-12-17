@@ -66,7 +66,12 @@ export default function MahasiswaApp({
   const [competitions, setCompetitions] = useState<Competition[]>([]);
   const [savedIds, setSavedIds] = useState<string[]>([]);
   const [candidates, setCandidates] = useState<TeamCandidate[]>([]);
+  const [myApplications, setMyApplications] = useState<TeamCandidate[]>([]);
   const [loadingData, setLoadingData] = useState(true);
+
+  const knownCandIdsRef = useRef<Set<string>>(new Set());
+  const knownAppStatusRef = useRef<Map<string, string>>(new Map());
+  const notifInitializedRef = useRef(false);
 
   // Filters & search
   const [search, setSearch] = useState("");
@@ -92,6 +97,7 @@ export default function MahasiswaApp({
   const [ntName, setNtName] = useState("");
   const [ntRoles, setNtRoles] = useState("");
   const [ntMax, setNtMax] = useState(3);
+  const [deleteTeamTarget, setDeleteTeamTarget] = useState<Team | null>(null);
 
   const [reportComp, setReportComp] = useState<Competition | null>(null);
   const [repReason, setRepReason] = useState(ESEMESTA_REPORT_REASONS[0]);
@@ -124,8 +130,12 @@ export default function MahasiswaApp({
   const [uploadingAch, setUploadingAch] = useState(false);
 
   const menuRef = useRef<HTMLDivElement>(null);
+  const isFetchingRef = useRef(false);
+  const lastMutationAtRef = useRef(0);
 
   const fetchAll = useCallback(async () => {
+    if (isFetchingRef.current) return;
+    isFetchingRef.current = true;
     try {
       const [compRes, meRes] = await Promise.all([
         fetch("/api/competitions", { cache: "no-store" }),
@@ -139,12 +149,46 @@ export default function MahasiswaApp({
         const md = await meRes.json();
         if (md.profile) onProfileChange(md.profile);
         setSavedIds(md.savedIds || []);
-        setCandidates(md.candidates || []);
+        const nextCands: TeamCandidate[] = md.candidates || [];
+        const nextApps: TeamCandidate[] = md.myApplications || [];
+
+        if (notifInitializedRef.current) {
+          const newPending = nextCands.filter(
+            (c) => c.status === "pending" && !knownCandIdsRef.current.has(c.id)
+          );
+          if (newPending.length > 0) {
+            const first = newPending[0];
+            showToast(
+              `Permintaan gabung tim baru dari ${
+                first.applicant?.full_name || "Mahasiswa"
+              } (${first.team?.name || "Tim"})!`
+            );
+          }
+
+          for (const app of nextApps) {
+            const prevStatus = knownAppStatusRef.current.get(app.id);
+            if (prevStatus === "pending" && app.status !== "pending") {
+              showToast(
+                app.status === "accepted"
+                  ? `Selamat! Lamaranmu ke tim ${app.team?.name || ""} diterima!`
+                  : `Lamaranmu ke tim ${app.team?.name || ""} belum diterima.`
+              );
+            }
+          }
+        }
+
+        knownCandIdsRef.current = new Set(nextCands.map((c) => c.id));
+        knownAppStatusRef.current = new Map(nextApps.map((a) => [a.id, a.status]));
+        notifInitializedRef.current = true;
+
+        setCandidates(nextCands);
+        setMyApplications(nextApps);
       }
     } finally {
+      isFetchingRef.current = false;
       setLoadingData(false);
     }
-  }, [onProfileChange]);
+  }, [onProfileChange, showToast]);
 
   useEffect(() => {
     fetchAll();
@@ -173,44 +217,83 @@ export default function MahasiswaApp({
   }, []);
 
   // =========================================================
-  // SUPABASE REALTIME SUBSCRIPTIONS (Views, Teams, Comments, Candidates!)
+  // SUPABASE REALTIME SUBSCRIPTIONS + AUTO-SYNC FALLBACK
   // =========================================================
   useEffect(() => {
     const supabase = createClient();
-    const channel = supabase
-      .channel("esemesta-mhs-realtime")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "competitions" },
-        () => {
-          fetchAll();
+    let active = true;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+
+    async function initRealtime() {
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (data.session?.access_token) {
+          supabase.realtime.setAuth(data.session.access_token);
         }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "teams" },
-        () => {
-          fetchAll();
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "competition_comments" },
-        () => {
-          fetchAll();
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "team_candidates" },
-        () => {
-          fetchAll();
-        }
-      )
-      .subscribe();
+      } catch {
+        // fallback tetap jalan via polling
+      }
+      if (!active) return;
+
+      channel = supabase
+        .channel("esemesta-mhs-realtime")
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "competitions" },
+          () => {
+            fetchAll();
+          }
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "teams" },
+          () => {
+            fetchAll();
+          }
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "competition_comments" },
+          () => {
+            fetchAll();
+          }
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "team_candidates" },
+          () => {
+            fetchAll();
+          }
+        )
+        .subscribe();
+    }
+
+    initRealtime();
+
+    // Auto-sync fallback tiap 6 detik saat tab aktif (skip jika baru saja mutasi)
+    const pollTimer = setInterval(() => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastMutationAtRef.current > 2500
+      ) {
+        fetchAll();
+      }
+    }, 6000);
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === "visible") {
+        fetchAll();
+      }
+    };
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
 
     return () => {
-      supabase.removeChannel(channel);
+      active = false;
+      clearInterval(pollTimer);
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+      if (channel) supabase.removeChannel(channel);
     };
   }, [fetchAll]);
 
@@ -359,21 +442,64 @@ export default function MahasiswaApp({
   }
 
   async function handleCandidateDecision(cand: TeamCandidate, status: "accepted" | "rejected") {
+    lastMutationAtRef.current = Date.now();
+    // Optimistic UI: langsung tutup modal & update daftar kandidat agar terasa instan
+    setConfirmAcceptCand(null);
+    setActiveApplicant(null);
+    if (page === "applicant") setPage("notif");
+    setCandidates((prev) =>
+      prev.map((item) => (item.id === cand.id ? { ...item, status } : item))
+    );
+    showToast(
+      status === "accepted"
+        ? `${cand.applicant?.full_name || "Pelamar"} Berhasil Bergabung!`
+        : `Permintaan ${cand.applicant?.full_name || "Pelamar"} ditolak.`
+    );
+
     const res = await fetch(`/api/candidates/${cand.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
     });
     if (res.ok) {
-      setConfirmAcceptCand(null);
-      setActiveApplicant(null);
-      if (page === "applicant") setPage("notif");
-      await fetchAll();
-      showToast(
-        status === "accepted"
-          ? `${cand.applicant?.full_name || "Pelamar"} Berhasil Bergabung!`
-          : `Permintaan ${cand.applicant?.full_name || "Pelamar"} ditolak.`
-      );
+      fetchAll();
+    } else {
+      fetchAll();
+      showToast("Gagal memproses keputusan kandidat.");
+    }
+  }
+
+  async function handleDeleteTeam(team: Team) {
+    lastMutationAtRef.current = Date.now();
+    setDeleteTeamTarget(null);
+    setCompetitions((prev) =>
+      prev.map((c) => ({
+        ...c,
+        teams: (c.teams || []).filter((t) => t.id !== team.id),
+      }))
+    );
+    showToast(`Tim "${team.name}" berhasil dihapus.`);
+
+    const res = await fetch(`/api/teams/${team.id}`, { method: "DELETE" });
+    if (res.ok) {
+      fetchAll();
+    } else {
+      fetchAll();
+      showToast("Gagal menghapus tim.");
+    }
+  }
+
+  async function handleCancelApplication(app: TeamCandidate) {
+    lastMutationAtRef.current = Date.now();
+    setMyApplications((prev) => prev.filter((item) => item.id !== app.id));
+    showToast("Pengajuan gabung tim dibatalkan.");
+
+    const res = await fetch(`/api/candidates/${app.id}`, { method: "DELETE" });
+    if (res.ok) {
+      fetchAll();
+    } else {
+      fetchAll();
+      showToast("Gagal membatalkan pengajuan.");
     }
   }
 
@@ -614,9 +740,15 @@ export default function MahasiswaApp({
               type="button"
               onClick={() => setMenuOpen((o) => !o)}
               aria-label="Menu"
-              className="flex h-9 w-9 items-center justify-center rounded-lg hover:bg-white/15"
+              className="relative flex h-9 w-9 items-center justify-center rounded-lg hover:bg-white/15"
             >
               <Menu className="h-5 w-5" />
+              {pendingCandidates.length > 0 && (
+                <span
+                  aria-label={`${pendingCandidates.length} notifikasi baru`}
+                  className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-topbar"
+                />
+              )}
             </button>
           ) : (
             <button
@@ -905,9 +1037,18 @@ export default function MahasiswaApp({
                               </div>
                             </div>
                             {isMine ? (
-                              <span className="rounded-full bg-green-50 px-2.5 py-0.5 text-[11px] font-semibold text-green-700">
-                                Tim Kamu
-                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <span className="rounded-full bg-green-50 px-2.5 py-0.5 text-[11px] font-semibold text-green-700">
+                                  Tim Kamu
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteTeamTarget(t)}
+                                  className="h-7 rounded-full border border-red-200 bg-white px-2.5 text-[11px] font-semibold text-red-600 hover:border-red-400 hover:bg-red-50"
+                                >
+                                  Hapus Tim
+                                </button>
+                              </div>
                             ) : (
                               <button
                                 type="button"
@@ -971,7 +1112,7 @@ export default function MahasiswaApp({
                     Diunggah oleh {selectedComp.uploaded_by}
                   </span>
                 </div>
-                <p className="mb-4 text-[13.5px] leading-relaxed text-slate-700">
+                <p className="mb-4 whitespace-pre-line text-[13.5px] leading-relaxed text-slate-700">
                   {selectedComp.description}
                 </p>
 
@@ -1208,6 +1349,60 @@ export default function MahasiswaApp({
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {myApplications.length > 0 && (
+              <div className="mt-7">
+                <h3 className="mb-3 text-[15px] font-bold text-slate-900">
+                  Status Pengajuan Gabung Tim Saya
+                </h3>
+                <div className="space-y-2.5">
+                  {myApplications.map((app) => (
+                    <div
+                      key={app.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-slate-200 bg-white px-5 py-3.5 shadow-card"
+                    >
+                      <div>
+                        <div className="text-[13.5px] font-bold text-slate-900">
+                          {app.team?.name || "Tim"} —{" "}
+                          <span className="font-semibold text-brand-text">
+                            {app.competition?.title || "Lomba"}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          Peran dilamar: <b>{app.role_applied}</b>
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                            app.status === "accepted"
+                              ? "bg-green-50 text-green-700"
+                              : app.status === "rejected"
+                              ? "bg-rose-50 text-rose-700"
+                              : "bg-amber-50 text-amber-800"
+                          }`}
+                        >
+                          {app.status === "accepted"
+                            ? "Diterima"
+                            : app.status === "rejected"
+                            ? "Ditolak"
+                            : "Menunggu Konfirmasi"}
+                        </span>
+                        {app.status === "pending" && (
+                          <button
+                            type="button"
+                            onClick={() => handleCancelApplication(app)}
+                            className="h-7 rounded-full border border-red-200 bg-white px-2.5 text-[11px] font-semibold text-red-600 hover:border-red-400 hover:bg-red-50"
+                          >
+                            Batalkan
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -2057,6 +2252,36 @@ export default function MahasiswaApp({
                 className="h-10 rounded-full bg-brand text-[13.5px] font-semibold text-white hover:bg-brand-hover"
               >
                 Lihat Profil Lengkap
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* KONFIRMASI HAPUS TIM MODAL */}
+      <Modal open={!!deleteTeamTarget} onClose={() => setDeleteTeamTarget(null)}>
+        {deleteTeamTarget && (
+          <div>
+            <h3 className="mb-1.5 text-[17px] font-bold text-slate-900">
+              Hapus Tim &quot;{deleteTeamTarget.name}&quot;?
+            </h3>
+            <p className="mb-4 text-[13px] leading-relaxed text-slate-500">
+              Forum tim dan seluruh permintaan gabung yang masuk untuk tim ini akan dihapus dari daftar lomba.
+            </p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDeleteTeamTarget(null)}
+                className="h-10 rounded-full bg-slate-500 text-[13.5px] font-semibold text-white"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteTeam(deleteTeamTarget)}
+                className="h-10 rounded-full bg-red-600 text-[13.5px] font-semibold text-white hover:bg-red-700"
+              >
+                Ya, Hapus Tim
               </button>
             </div>
           </div>

@@ -63,6 +63,9 @@ export default function AdminApp({
   const [reports, setReports] = useState<CompetitionReport[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const knownReportIdsRef = useRef<Set<string>>(new Set());
+  const notifInitializedRef = useRef(false);
+
   // Dashboard tabs & filters
   const [tab, setTab] = useState<CompetitionStatus>("tayang");
   const [dashSearch, setDashSearch] = useState("");
@@ -128,10 +131,14 @@ export default function AdminApp({
   const menuRef = useRef<HTMLDivElement>(null);
   const posterInputRef = useRef<HTMLInputElement>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
+  const isFetchingRef = useRef(false);
+  const lastMutationAtRef = useRef(0);
 
   const hmpsCode = profile.hmps_code || "HIMSI";
 
   const fetchAll = useCallback(async () => {
+    if (isFetchingRef.current) return;
+    isFetchingRef.current = true;
     try {
       const [compRes, repRes] = await Promise.all([
         fetch("/api/competitions", { cache: "no-store" }),
@@ -143,12 +150,24 @@ export default function AdminApp({
       }
       if (repRes.ok) {
         const rd = await repRes.json();
-        setReports(rd.reports || []);
+        const nextReports: CompetitionReport[] = rd.reports || [];
+        if (notifInitializedRef.current) {
+          const newPending = nextReports.filter(
+            (r) => !r.resolved && !knownReportIdsRef.current.has(r.id)
+          );
+          if (newPending.length > 0) {
+            showToast(`Laporan baru masuk untuk ${newPending[0].competition_title}!`);
+          }
+        }
+        knownReportIdsRef.current = new Set(nextReports.map((r) => r.id));
+        notifInitializedRef.current = true;
+        setReports(nextReports);
       }
     } finally {
+      isFetchingRef.current = false;
       setLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     fetchAll();
@@ -177,45 +196,78 @@ export default function AdminApp({
   }, []);
 
   // =========================================================
-  // SUPABASE REALTIME SUBSCRIPTIONS (Views, Teams, Laporan Mahasiswa!)
+  // SUPABASE REALTIME SUBSCRIPTIONS + AUTO-SYNC FALLBACK
   // =========================================================
   useEffect(() => {
     const supabase = createClient();
-    const channel = supabase
-      .channel("esemesta-admin-realtime")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "competitions" },
-        () => {
-          fetchAll();
+    let active = true;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+
+    async function initRealtime() {
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (data.session?.access_token) {
+          supabase.realtime.setAuth(data.session.access_token);
         }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "teams" },
-        () => {
-          fetchAll();
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "competition_reports" },
-        (payload) => {
-          fetchAll();
-          if (payload.eventType === "INSERT") {
-            const newRep = payload.new as CompetitionReport;
-            if (!newRep.target_hmps || newRep.target_hmps === hmpsCode) {
-              showToast(`Laporan baru masuk untuk ${newRep.competition_title}!`);
-            }
+      } catch {
+        // fallback tetap jalan via polling
+      }
+      if (!active) return;
+
+      channel = supabase
+        .channel("esemesta-admin-realtime")
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "competitions" },
+          () => {
+            fetchAll();
           }
-        }
-      )
-      .subscribe();
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "teams" },
+          () => {
+            fetchAll();
+          }
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "competition_reports" },
+          () => {
+            fetchAll();
+          }
+        )
+        .subscribe();
+    }
+
+    initRealtime();
+
+    // Auto-sync fallback tiap 6 detik saat tab aktif (skip jika baru saja mutasi)
+    const pollTimer = setInterval(() => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastMutationAtRef.current > 2500
+      ) {
+        fetchAll();
+      }
+    }, 6000);
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === "visible") {
+        fetchAll();
+      }
+    };
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
 
     return () => {
-      supabase.removeChannel(channel);
+      active = false;
+      clearInterval(pollTimer);
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+      if (channel) supabase.removeChannel(channel);
     };
-  }, [fetchAll, hmpsCode, showToast]);
+  }, [fetchAll]);
 
   // Own competitions for this HMPS
   const ownCompetitions = competitions.filter(
@@ -275,40 +327,56 @@ export default function AdminApp({
   }
 
   async function deleteCompPermanent(l: Competition) {
+    lastMutationAtRef.current = Date.now();
+    setSmartDelTarget(null);
+    setPermaDelTarget(null);
+    setCompetitions((prev) => prev.filter((c) => c.id !== l.id));
+    showToast("Lomba dihapus secara permanen.");
+
     const res = await fetch(`/api/competitions/${l.id}`, { method: "DELETE" });
-    if (res.ok) {
-      setSmartDelTarget(null);
-      setPermaDelTarget(null);
-      await fetchAll();
-      showToast("Lomba dihapus secara permanen.");
-    }
+    fetchAll();
+    if (!res.ok) showToast("Gagal menghapus lomba.");
   }
 
   async function publishDraft(l: Competition) {
+    lastMutationAtRef.current = Date.now();
+    setCompetitions((prev) =>
+      prev.map((c) => (c.id === l.id ? { ...c, status: "tayang" } : c))
+    );
+    showToast("Lomba berhasil dipublikasikan ke katalog Mahasiswa!");
+
     const res = await fetch(`/api/competitions/${l.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "publish", deadline: l.deadline }),
     });
-    if (res.ok) {
-      await fetchAll();
-      showToast("Lomba berhasil dipublikasikan ke katalog Mahasiswa!");
-    }
+    fetchAll();
+    if (!res.ok) showToast("Gagal mempublikasikan lomba.");
   }
 
   async function republishComp() {
     if (!repubTarget || !repubDate) return;
-    const res = await fetch(`/api/competitions/${repubTarget.id}`, {
+    lastMutationAtRef.current = Date.now();
+    const target = repubTarget;
+    const nextDate = repubDate;
+    setRepubTarget(null);
+    setTab("tayang");
+    setCompetitions((prev) =>
+      prev.map((c) =>
+        c.id === target.id
+          ? { ...c, status: "tayang", deadline: nextDate, archived_at: null }
+          : c
+      )
+    );
+    showToast("Lomba Berhasil Ditayangkan Ulang!");
+
+    const res = await fetch(`/api/competitions/${target.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "republish", deadline: repubDate }),
+      body: JSON.stringify({ action: "republish", deadline: nextDate }),
     });
-    if (res.ok) {
-      setRepubTarget(null);
-      setTab("tayang");
-      await fetchAll();
-      showToast("Lomba Berhasil Ditayangkan Ulang!");
-    }
+    fetchAll();
+    if (!res.ok) showToast("Gagal menayangkan ulang lomba.");
   }
 
   // Form open helper
@@ -592,9 +660,15 @@ export default function AdminApp({
               type="button"
               onClick={() => setMenuOpen((o) => !o)}
               aria-label="Menu"
-              className="flex h-9 w-9 items-center justify-center rounded-lg hover:bg-white/15"
+              className="relative flex h-9 w-9 items-center justify-center rounded-lg hover:bg-white/15"
             >
               <Menu className="h-5 w-5" />
+              {pendingReports.length > 0 && (
+                <span
+                  aria-label={`${pendingReports.length} laporan perlu ditinjau`}
+                  className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-topbar"
+                />
+              )}
             </button>
           ) : (
             <button
@@ -1824,7 +1898,7 @@ export default function AdminApp({
               {katDetailComp.organizer} • Diunggah oleh{" "}
               <b>{katDetailComp.uploaded_by}</b>
             </p>
-            <p className="mb-3 text-[13px] leading-relaxed text-slate-700">
+            <p className="mb-3 whitespace-pre-line text-[13px] leading-relaxed text-slate-700">
               {katDetailComp.description}
             </p>
             <div className="divide-y divide-slate-100 text-[13px]">

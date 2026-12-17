@@ -58,3 +58,49 @@ export async function PATCH(
     return NextResponse.json({ error: "Gagal memproses permintaan kandidat." }, { status: 500 });
   }
 }
+
+export async function DELETE(
+  _req: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const supabase = await createServerSupabase();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    const adminDb = createAdminSupabase();
+    const { data: cand } = await adminDb
+      .from("team_candidates")
+      .select("id, applicant_id, status")
+      .eq("id", id)
+      .single();
+
+    if (!cand) {
+      return NextResponse.json({ error: "Pengajuan tidak ditemukan." }, { status: 404 });
+    }
+
+    if (cand.applicant_id !== user.id) {
+      return NextResponse.json(
+        { error: "Hanya pelamar yang dapat membatalkan pengajuan ini." },
+        { status: 403 }
+      );
+    }
+
+    if (cand.status !== "pending") {
+      return NextResponse.json(
+        { error: "Pengajuan yang sudah diproses tidak dapat dibatalkan." },
+        { status: 400 }
+      );
+    }
+
+    await adminDb.from("team_candidates").delete().eq("id", id);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("DELETE /api/candidates/[id] error:", err);
+    return NextResponse.json({ error: "Gagal membatalkan pengajuan." }, { status: 500 });
+  }
+}

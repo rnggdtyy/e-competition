@@ -58,11 +58,19 @@ export async function GET() {
       candidates = candRows || [];
     }
 
+    // Ambil juga status lamaran milik user sendiri (agar Partner dapat notif real-time saat diterima/ditolak)
+    const { data: myAppRows } = await adminDb
+      .from("team_candidates")
+      .select("*, team:teams(id, name, leader_name), competition:competitions(id, title)")
+      .eq("applicant_id", user.id)
+      .order("created_at", { ascending: false });
+
     return NextResponse.json({
       user,
       profile,
       savedIds: (savedRows || []).map((r) => r.competition_id),
       candidates,
+      myApplications: myAppRows || [],
     });
   } catch (err) {
     console.error("GET /api/auth/me error:", err);
